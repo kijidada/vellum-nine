@@ -23,6 +23,7 @@ import {
   type GameSettings,
 } from './state/gameReducer';
 import {
+  createEmptyStats,
   loadPreferences,
   loadSavedGame,
   loadStats,
@@ -65,7 +66,7 @@ export default function App() {
   const [loadingPuzzle, setLoadingPuzzle] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const recordedOutcomeRef = useRef<number | null>(null);
+  const recordedOutcomeKeyRef = useRef<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -135,10 +136,16 @@ export default function App() {
     }
   }, [state.lastEvent]);
 
-  // Record win/loss once per puzzle serial
+  // Record win/loss strictly once per game (persisted in GameState + PlayerStats)
   useEffect(() => {
-    if (state.status === 'won' && recordedOutcomeRef.current !== state.gameSerial) {
-      recordedOutcomeRef.current = state.gameSerial;
+    const outcomeKey = `${state.puzzle.id}#${state.gameSerial}`;
+    if (state.status !== 'won' && state.status !== 'lost') return;
+    if (state.outcomeRecorded || recordedOutcomeKeyRef.current === outcomeKey) return;
+
+    recordedOutcomeKeyRef.current = outcomeKey;
+    dispatch({ type: 'MARK_OUTCOME_RECORDED' });
+
+    if (state.status === 'won') {
       soundEngine.playVictory();
       setStats((prev) => {
         const next = recordGameWon(
@@ -147,21 +154,23 @@ export default function App() {
           state.elapsedSeconds,
           state.hintsUsed,
           state.puzzle.dailyDate,
+          outcomeKey,
         );
         saveStats(next);
         return next;
       });
-    } else if (state.status === 'lost' && recordedOutcomeRef.current !== state.gameSerial) {
-      recordedOutcomeRef.current = state.gameSerial;
+    } else {
       setStats((prev) => {
-        const next = recordGameLoss(prev, state.puzzle.difficulty);
+        const next = recordGameLoss(prev, state.puzzle.difficulty, outcomeKey);
         saveStats(next);
         return next;
       });
     }
   }, [
     state.status,
+    state.outcomeRecorded,
     state.gameSerial,
+    state.puzzle.id,
     state.puzzle.difficulty,
     state.puzzle.dailyDate,
     state.elapsedSeconds,
@@ -243,18 +252,17 @@ export default function App() {
       soundEngine.unlock();
       setLoadingPuzzle(true);
       try {
-        const puzzle = await puzzleClient.getPuzzle(difficulty);
+        const puzzle = await puzzleClient.getPuzzle(difficulty, state.puzzle.id);
         dispatch({ type: 'LOAD_PUZZLE', puzzle });
-        setNewGameOpen(false);
       } catch {
-        const fallback = puzzleClient.getInstantStarter(difficulty);
+        const fallback = puzzleClient.getInstantStarter(difficulty, state.puzzle.id);
         dispatch({ type: 'LOAD_PUZZLE', puzzle: fallback });
-        setNewGameOpen(false);
       } finally {
         setLoadingPuzzle(false);
+        setNewGameOpen(false);
       }
     },
-    [],
+    [state.puzzle.id],
   );
 
   const handleStartDaily = useCallback(async () => {
@@ -263,11 +271,13 @@ export default function App() {
     try {
       const puzzle = await puzzleClient.getDailyPuzzle(getTodayDateKey());
       dispatch({ type: 'LOAD_PUZZLE', puzzle });
-      setNewGameOpen(false);
+    } catch {
+      showToast('Could not load daily puzzle');
     } finally {
       setLoadingPuzzle(false);
+      setNewGameOpen(false);
     }
-  }, []);
+  }, [showToast]);
 
   const handleThemeSelect = useCallback(
     (nextTheme: ThemeId, origin: { x: number; y: number }) => {
@@ -511,19 +521,21 @@ export default function App() {
             />
 
             <div className="rail-footer-row">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={controlsDisabled}
-                onClick={() => {
-                  soundEngine.playNote();
-                  dispatch({ type: 'AUTO_FILL_NOTES' });
-                  showToast('Candidate notes filled');
-                }}
-              >
-                <Wand2 size={14} />
-                Auto Notes
-              </button>
+              {settings.showAutoNotesButton && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    soundEngine.playNote();
+                    dispatch({ type: 'AUTO_FILL_NOTES' });
+                    showToast('Candidate notes filled');
+                  }}
+                >
+                  <Wand2 size={14} />
+                  Auto Notes
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-primary"
@@ -538,6 +550,22 @@ export default function App() {
             </p>
           </aside>
         </main>
+
+        <VictoryModal
+          status={state.status}
+          difficulty={state.puzzle.difficulty}
+          elapsedSeconds={state.elapsedSeconds}
+          bestTimeSeconds={bestForCurrent}
+          streak={stats.currentStreak}
+          hintsUsed={state.hintsUsed}
+          mistakes={state.mistakes}
+          isDaily={state.puzzle.isDaily}
+          suppressed={newGameOpen}
+          reducedMotion={settings.reducedMotion}
+          onShare={handleShare}
+          onNewGame={() => setNewGameOpen(true)}
+          onRestart={() => dispatch({ type: 'RESTART_GAME' })}
+        />
 
         <NewGameModal
           open={newGameOpen}
@@ -561,7 +589,17 @@ export default function App() {
           onClose={() => setThemesOpen(false)}
         />
 
-        <StatsModal open={statsOpen} stats={stats} onClose={() => setStatsOpen(false)} />
+        <StatsModal
+          open={statsOpen}
+          stats={stats}
+          onResetStats={() => {
+            const clean = createEmptyStats();
+            saveStats(clean);
+            setStats(clean);
+            showToast('Statistics reset');
+          }}
+          onClose={() => setStatsOpen(false)}
+        />
 
         <SettingsModal
           open={settingsOpen}
@@ -572,21 +610,6 @@ export default function App() {
             showToast('Candidate notes filled');
           }}
           onClose={() => setSettingsOpen(false)}
-        />
-
-        <VictoryModal
-          status={state.status}
-          difficulty={state.puzzle.difficulty}
-          elapsedSeconds={state.elapsedSeconds}
-          bestTimeSeconds={bestForCurrent}
-          streak={stats.currentStreak}
-          hintsUsed={state.hintsUsed}
-          mistakes={state.mistakes}
-          isDaily={state.puzzle.isDaily}
-          reducedMotion={settings.reducedMotion}
-          onShare={handleShare}
-          onNewGame={() => setNewGameOpen(true)}
-          onRestart={() => dispatch({ type: 'RESTART_GAME' })}
         />
 
         <AnimatePresence>

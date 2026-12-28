@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vellum-nine-v1.1.0';
+const CACHE_NAME = 'vellum-nine-v1.2.0';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './favicon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -9,7 +9,19 @@ type WorkerPayload =
 
 class PuzzleClient {
   private worker: Worker | null = null;
-  private pending = new Map<string, (res: WorkerResponse) => void>();
+  private rejectAllPending(reason: string): void {
+    const err = new Error(reason);
+    for (const [id, entry] of this.pending.entries()) {
+      window.clearTimeout(entry.timerId);
+      this.pending.delete(id);
+      entry.resolve({ id, ok: false, error: err.message });
+    }
+  }
+
+  private pending = new Map<
+    string,
+    { resolve: (res: WorkerResponse) => void; timerId: number }
+  >();
   private cache = new Map<Difficulty, PuzzleRecord[]>();
   private dailyCache = new Map<string, PuzzleRecord>();
   private counter = 0;
@@ -24,14 +36,20 @@ class PuzzleClient {
       });
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const res = event.data;
-        const cb = this.pending.get(res.id);
-        if (cb) {
+        const entry = this.pending.get(res.id);
+        if (entry) {
+          window.clearTimeout(entry.timerId);
           this.pending.delete(res.id);
-          cb(res);
+          entry.resolve(res);
         }
       };
       worker.onerror = () => {
         this.worker = null;
+        this.rejectAllPending('Worker encountered an error');
+      };
+      worker.onmessageerror = () => {
+        this.worker = null;
+        this.rejectAllPending('Worker message error');
       };
       this.worker = worker;
       return worker;
@@ -40,7 +58,7 @@ class PuzzleClient {
     }
   }
 
-  private callWorker(req: WorkerPayload): Promise<PuzzleRecord> {
+  private callWorker(req: WorkerPayload, timeoutMs = 4500): Promise<PuzzleRecord> {
     const worker = this.ensureWorker();
     if (!worker) {
       return Promise.resolve(
@@ -52,52 +70,84 @@ class PuzzleClient {
 
     const id = `req-${++this.counter}-${Date.now()}`;
     return new Promise<PuzzleRecord>((resolve, reject) => {
-      this.pending.set(id, (res) => {
-        if (res.ok) resolve(res.puzzle);
-        else reject(new Error(res.error));
+      const timerId = window.setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('Puzzle generation timed out'));
+      }, timeoutMs);
+
+      this.pending.set(id, {
+        timerId,
+        resolve: (res) => {
+          if (res.ok) resolve(res.puzzle);
+          else reject(new Error(res.error));
+        },
       });
-      worker.postMessage({ ...req, id } as WorkerRequest);
+      try {
+        worker.postMessage({ ...req, id } as WorkerRequest);
+      } catch (err) {
+        window.clearTimeout(timerId);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error('Failed to post worker request'));
+      }
     });
   }
 
-  public getInstantStarter(difficulty: Difficulty): PuzzleRecord {
+  public getInstantStarter(difficulty: Difficulty, excludeId?: string): PuzzleRecord {
     const pool = this.cache.get(difficulty);
     if (pool && pool.length > 0) {
-      const puzzle = pool.shift()!;
-      void this.refill(difficulty);
-      return puzzle;
+      const idx = excludeId ? pool.findIndex((p) => p.id !== excludeId) : 0;
+      if (idx !== -1) {
+        const [puzzle] = pool.splice(idx, 1);
+        void this.refill(difficulty);
+        return puzzle;
+      }
     }
     const list = STARTER_PUZZLES[difficulty];
-    const picked = list[Math.floor(Math.random() * list.length)];
+    const candidates = excludeId ? list.filter((p) => p.id !== excludeId) : list;
+    const source = candidates.length > 0 ? candidates : list;
+    const picked = source[Math.floor(Math.random() * source.length)];
     void this.refill(difficulty);
     return picked;
   }
 
-  public async getPuzzle(difficulty: Difficulty): Promise<PuzzleRecord> {
+  public async getPuzzle(difficulty: Difficulty, excludeId?: string): Promise<PuzzleRecord> {
     const pool = this.cache.get(difficulty);
     if (pool && pool.length > 0) {
-      const next = pool.shift()!;
-      void this.refill(difficulty);
-      return next;
+      const idx = excludeId ? pool.findIndex((p) => p.id !== excludeId) : 0;
+      if (idx !== -1) {
+        const [next] = pool.splice(idx, 1);
+        void this.refill(difficulty);
+        return next;
+      }
     }
-    const generated = await this.callWorker({ type: 'generate', difficulty });
-    void this.refill(difficulty);
-    return generated;
+    try {
+      const generated = await this.callWorker({ type: 'generate', difficulty });
+      void this.refill(difficulty);
+      return generated;
+    } catch {
+      return this.getInstantStarter(difficulty, excludeId);
+    }
   }
 
   public async getDailyPuzzle(dateKey = getTodayDateKey()): Promise<PuzzleRecord> {
     const cached = this.dailyCache.get(dateKey);
     if (cached) return cached;
-    const puzzle = await this.callWorker({ type: 'daily', dateKey });
-    this.dailyCache.set(dateKey, puzzle);
-    return puzzle;
+    try {
+      const puzzle = await this.callWorker({ type: 'daily', dateKey });
+      this.dailyCache.set(dateKey, puzzle);
+      return puzzle;
+    } catch {
+      const fallback = generateDailyPuzzle(dateKey);
+      this.dailyCache.set(dateKey, fallback);
+      return fallback;
+    }
   }
 
   private async refill(difficulty: Difficulty): Promise<void> {
     const list = this.cache.get(difficulty) ?? [];
     if (list.length >= 1) return;
     try {
-      const fresh = await this.callWorker({ type: 'generate', difficulty });
+      const fresh = await this.callWorker({ type: 'generate', difficulty }, 8000);
       const current = this.cache.get(difficulty) ?? [];
       if (current.length < 2) {
         current.push(fresh);

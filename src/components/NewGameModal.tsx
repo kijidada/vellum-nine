@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Flame, RotateCcw, Sparkles, X } from 'lucide-react';
 import { getDailyDifficulty, getTodayDateKey } from '../engine/generator';
@@ -30,6 +30,10 @@ export function NewGameModal({
   const [selected, setSelected] = useState<Difficulty>(currentDifficulty);
   const todayKey = getTodayDateKey();
   const dailyDiff = getDailyDifficulty(todayKey);
+
+  useEffect(() => {
+    if (open) setSelected(currentDifficulty);
+  }, [open, currentDifficulty]);
 
   return (
     <AnimatePresence>

@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Award, X } from 'lucide-react';
+import { Award, RotateCcw, X } from 'lucide-react';
 import { DIFFICULTY_META, DIFFICULTY_ORDER } from '../engine/types';
 import type { PlayerStats } from '../state/storage';
 import { formatTime } from './AppHeader';
@@ -7,10 +8,15 @@ import { formatTime } from './AppHeader';
 interface StatsModalProps {
   open: boolean;
   stats: PlayerStats;
+  onResetStats: () => void;
   onClose: () => void;
 }
 
-export function StatsModal({ open, stats, onClose }: StatsModalProps) {
+export function StatsModal({ open, stats, onResetStats, onClose }: StatsModalProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+  useEffect(() => {
+    if (!open) setConfirmReset(false);
+  }, [open]);
   const totalWon = DIFFICULTY_ORDER.reduce((acc, d) => acc + stats.byDifficulty[d].won, 0);
   const totalPlayed = DIFFICULTY_ORDER.reduce((acc, d) => acc + stats.byDifficulty[d].played, 0);
   const totalPure = DIFFICULTY_ORDER.reduce((acc, d) => acc + stats.byDifficulty[d].pureWins, 0);
@@ -109,6 +115,42 @@ export function StatsModal({ open, stats, onClose }: StatsModalProps) {
                   </div>
                 );
               })}
+            </div>
+
+            <div style={{ marginTop: 14, display: 'flex', justifyContent: 'center', gap: 8 }}>
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ width: '100%' }}
+                  onClick={() => setConfirmReset(true)}
+                >
+                  <RotateCcw size={14} />
+                  Reset Statistics &amp; Streak
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ flex: 1 }}
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ flex: 1, background: 'var(--error-border)', color: '#fff' }}
+                    onClick={() => {
+                      onResetStats();
+                      setConfirmReset(false);
+                    }}
+                  >
+                    Confirm Reset
+                  </button>
+                </>
+              )}
             </div>
           </motion.div>
         </motion.div>

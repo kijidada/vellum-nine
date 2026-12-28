@@ -14,6 +14,7 @@ interface VictoryModalProps {
   hintsUsed: number;
   mistakes: number;
   isDaily?: boolean;
+  suppressed?: boolean;
   reducedMotion: boolean;
   onShare: () => void;
   onNewGame: () => void;
@@ -31,6 +32,7 @@ export function VictoryModal({
   hintsUsed,
   mistakes,
   isDaily,
+  suppressed = false,
   reducedMotion,
   onShare,
   onNewGame,
@@ -50,7 +52,7 @@ export function VictoryModal({
     }));
   }, [status, reducedMotion]);
 
-  const isOpen = status === 'won' || status === 'lost';
+  const isOpen = (status === 'won' || status === 'lost') && !suppressed;
   const isPure = status === 'won' && hintsUsed === 0 && mistakes === 0;
 
   return (

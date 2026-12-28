@@ -35,6 +35,7 @@ export interface GameSettings {
   soundEnabled: boolean;
   reducedMotion: boolean;
   digitFirstMode: boolean;
+  showAutoNotesButton: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -47,6 +48,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   soundEnabled: true,
   reducedMotion: false,
   digitFirstMode: false,
+  showAutoNotesButton: true,
 };
 
 export interface ActiveHintState {
@@ -89,6 +91,7 @@ export interface GameState {
   activeHint: ActiveHintState | null;
   lastEvent: LastPlacementEvent | null;
   gameSerial: number;
+  outcomeRecorded: boolean;
   lastSavedAt: number;
 }
 
@@ -114,6 +117,7 @@ export type GameAction =
   | { type: 'COMMIT_THOUGHT' }
   | { type: 'REVERT_THOUGHT' }
   | { type: 'RESTART_GAME' }
+  | { type: 'MARK_OUTCOME_RECORDED' }
   | { type: 'HYDRATE'; state: GameState };
 
 const makeSnapshot = (state: GameState): HistorySnapshot => ({
@@ -150,6 +154,7 @@ export function createInitialGameState(puzzle: PuzzleRecord, serial = 1): GameSt
     activeHint: null,
     lastEvent: null,
     gameSerial: serial,
+    outcomeRecorded: false,
     lastSavedAt: Date.now(),
   };
 }
@@ -201,6 +206,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'RESTART_GAME':
       return createInitialGameState(state.puzzle, state.gameSerial + 1);
+
+    case 'MARK_OUTCOME_RECORDED':
+      if (state.outcomeRecorded) return state;
+      return { ...state, outcomeRecorded: true };
 
     case 'SELECT_CELL':
       return {

@@ -104,4 +104,20 @@ describe('Game Reducer (Notes, Thought Checkpoint, Undo/Redo, Victory)', () => {
     });
     expect(state.mistakes).toBe(0);
   });
+
+  it('tracks outcomeRecorded and resets it on LOAD_PUZZLE and RESTART_GAME', () => {
+    const puzzle = STARTER_PUZZLES.easy[0];
+    let state = createInitialGameState(puzzle);
+    expect(state.outcomeRecorded).toBe(false);
+
+    state = gameReducer(state, { type: 'MARK_OUTCOME_RECORDED' });
+    expect(state.outcomeRecorded).toBe(true);
+
+    state = gameReducer(state, { type: 'RESTART_GAME' });
+    expect(state.outcomeRecorded).toBe(false);
+
+    state = gameReducer(state, { type: 'MARK_OUTCOME_RECORDED' });
+    state = gameReducer(state, { type: 'LOAD_PUZZLE', puzzle: STARTER_PUZZLES.medium[0] });
+    expect(state.outcomeRecorded).toBe(false);
+  });
 });

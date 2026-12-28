@@ -12,12 +12,16 @@ export interface DifficultyStats {
 }
 
 export interface PlayerStats {
+  schemaVersion: number;
   byDifficulty: Record<Difficulty, DifficultyStats>;
   currentStreak: number;
   bestStreak: number;
   dailyCompletedDates: string[];
+  recordedOutcomeKeys: string[];
   lastPlayedDate: string | null;
 }
+
+const STATS_SCHEMA_VERSION = 2;
 
 const emptyDiffStats = (): DifficultyStats => ({
   played: 0,
@@ -29,6 +33,7 @@ const emptyDiffStats = (): DifficultyStats => ({
 
 export function createEmptyStats(): PlayerStats {
   return {
+    schemaVersion: STATS_SCHEMA_VERSION,
     byDifficulty: {
       easy: emptyDiffStats(),
       medium: emptyDiffStats(),
@@ -39,6 +44,7 @@ export function createEmptyStats(): PlayerStats {
     currentStreak: 0,
     bestStreak: 0,
     dailyCompletedDates: [],
+    recordedOutcomeKeys: [],
     lastPlayedDate: null,
   };
 }
@@ -72,6 +78,7 @@ export function loadSavedGame(): GameState | null {
       thoughtCheckpoint: parsed.thoughtCheckpoint ?? null,
       history: Array.isArray(parsed.history) ? parsed.history : [],
       future: Array.isArray(parsed.future) ? parsed.future : [],
+      outcomeRecorded: Boolean(parsed.outcomeRecorded),
       activeHint: null,
       lastEvent: null,
     };
@@ -98,11 +105,19 @@ export function saveGame(state: GameState): void {
 
 export function loadStats(): PlayerStats {
   try {
-    const parsed = safeParse<PlayerStats>(localStorage.getItem(APP_STATS_KEY));
+    const parsed = safeParse<Partial<PlayerStats>>(localStorage.getItem(APP_STATS_KEY));
     if (!parsed || !parsed.byDifficulty) return createEmptyStats();
+
+    // One-time v2 migration: reset inflated pre-1.2 streak/win counters caused by reload bug
+    if (parsed.schemaVersion !== STATS_SCHEMA_VERSION) {
+      const clean = createEmptyStats();
+      saveStats(clean);
+      return clean;
+    }
+
     const base = createEmptyStats();
     (['easy', 'medium', 'hard', 'expert', 'master'] as Difficulty[]).forEach((d) => {
-      if (parsed.byDifficulty[d]) {
+      if (parsed.byDifficulty?.[d]) {
         base.byDifficulty[d] = { ...emptyDiffStats(), ...parsed.byDifficulty[d] };
       }
     });
@@ -112,6 +127,9 @@ export function loadStats(): PlayerStats {
       bestStreak: parsed.bestStreak ?? 0,
       dailyCompletedDates: Array.isArray(parsed.dailyCompletedDates)
         ? parsed.dailyCompletedDates
+        : [],
+      recordedOutcomeKeys: Array.isArray(parsed.recordedOutcomeKeys)
+        ? parsed.recordedOutcomeKeys
         : [],
       lastPlayedDate: parsed.lastPlayedDate ?? null,
     };
@@ -134,7 +152,12 @@ export function recordGameWon(
   timeSeconds: number,
   hintsUsed: number,
   dailyDate?: string,
+  outcomeKey?: string,
 ): PlayerStats {
+  if (outcomeKey && stats.recordedOutcomeKeys.includes(outcomeKey)) {
+    return stats;
+  }
+
   const prevDiff = stats.byDifficulty[difficulty];
   const nextDiff: DifficultyStats = {
     played: prevDiff.played + 1,
@@ -153,9 +176,13 @@ export function recordGameWon(
     dailyDate && !stats.dailyCompletedDates.includes(dailyDate)
       ? [...stats.dailyCompletedDates, dailyDate].slice(-90)
       : stats.dailyCompletedDates;
+  const recordedOutcomeKeys = outcomeKey
+    ? [...stats.recordedOutcomeKeys, outcomeKey].slice(-200)
+    : stats.recordedOutcomeKeys;
 
   return {
     ...stats,
+    schemaVersion: STATS_SCHEMA_VERSION,
     byDifficulty: {
       ...stats.byDifficulty,
       [difficulty]: nextDiff,
@@ -163,14 +190,26 @@ export function recordGameWon(
     currentStreak,
     bestStreak,
     dailyCompletedDates,
+    recordedOutcomeKeys,
     lastPlayedDate: new Date().toISOString().slice(0, 10),
   };
 }
 
-export function recordGameLoss(stats: PlayerStats, difficulty: Difficulty): PlayerStats {
+export function recordGameLoss(
+  stats: PlayerStats,
+  difficulty: Difficulty,
+  outcomeKey?: string,
+): PlayerStats {
+  if (outcomeKey && stats.recordedOutcomeKeys.includes(outcomeKey)) {
+    return stats;
+  }
   const prevDiff = stats.byDifficulty[difficulty];
+  const recordedOutcomeKeys = outcomeKey
+    ? [...stats.recordedOutcomeKeys, outcomeKey].slice(-200)
+    : stats.recordedOutcomeKeys;
   return {
     ...stats,
+    schemaVersion: STATS_SCHEMA_VERSION,
     byDifficulty: {
       ...stats.byDifficulty,
       [difficulty]: {
@@ -179,6 +218,7 @@ export function recordGameLoss(stats: PlayerStats, difficulty: Difficulty): Play
       },
     },
     currentStreak: 0,
+    recordedOutcomeKeys,
     lastPlayedDate: new Date().toISOString().slice(0, 10),
   };
 }

@@ -135,6 +135,13 @@ export function SettingsModal({
               />
 
               <ToggleRow
+                label="Show Auto Notes Button"
+                description="Display the Auto Notes button below the keypad"
+                checked={settings.showAutoNotesButton}
+                onToggle={() => onUpdate({ showAutoNotesButton: !settings.showAutoNotesButton })}
+              />
+
+              <ToggleRow
                 label="Remaining Digit Counts"
                 description="Display how many of each digit remain on keypad"
                 checked={settings.showRemainingCounts}
